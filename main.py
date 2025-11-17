@@ -1,8 +1,12 @@
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import List, Optional
 
-app = FastAPI()
+from database import db, create_document, get_documents
+
+app = FastAPI(title="Inventory Manager API")
 
 app.add_middleware(
     CORSMiddleware,
@@ -12,13 +16,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 @app.get("/")
 def read_root():
-    return {"message": "Hello from FastAPI Backend!"}
+    return {"message": "Inventory Manager Backend Running"}
 
-@app.get("/api/hello")
-def hello():
-    return {"message": "Hello from the backend API!"}
 
 @app.get("/test")
 def test_database():
@@ -31,38 +33,107 @@ def test_database():
         "connection_status": "Not Connected",
         "collections": []
     }
-    
+
     try:
-        # Try to import database module
-        from database import db
-        
         if db is not None:
             response["database"] = "✅ Available"
             response["database_url"] = "✅ Configured"
             response["database_name"] = db.name if hasattr(db, 'name') else "✅ Connected"
             response["connection_status"] = "Connected"
-            
-            # Try to list collections to verify connectivity
+
             try:
                 collections = db.list_collection_names()
-                response["collections"] = collections[:10]  # Show first 10 collections
+                response["collections"] = collections[:10]
                 response["database"] = "✅ Connected & Working"
             except Exception as e:
                 response["database"] = f"⚠️  Connected but Error: {str(e)[:50]}"
         else:
             response["database"] = "⚠️  Available but not initialized"
-            
-    except ImportError:
-        response["database"] = "❌ Database module not found (run enable-database first)"
+
     except Exception as e:
         response["database"] = f"❌ Error: {str(e)[:50]}"
-    
-    # Check environment variables
-    import os
+
     response["database_url"] = "✅ Set" if os.getenv("DATABASE_URL") else "❌ Not Set"
     response["database_name"] = "✅ Set" if os.getenv("DATABASE_NAME") else "❌ Not Set"
-    
+
     return response
+
+
+# Inventory models
+class InventoryCreate(BaseModel):
+    name: str
+    sku: Optional[str] = None
+    category: Optional[str] = None
+    quantity: int = 0
+    unit_cost: Optional[float] = 0
+    location: Optional[str] = None
+    notes: Optional[str] = None
+    low_stock_threshold: Optional[int] = 0
+
+
+class InventoryItemResponse(BaseModel):
+    id: str
+    name: str
+    sku: Optional[str] = None
+    category: Optional[str] = None
+    quantity: int
+    unit_cost: Optional[float] = 0
+    location: Optional[str] = None
+    notes: Optional[str] = None
+    low_stock_threshold: Optional[int] = 0
+
+
+from bson import ObjectId
+
+def serialize_item(doc: dict) -> InventoryItemResponse:
+    return InventoryItemResponse(
+        id=str(doc.get("_id")),
+        name=doc.get("name"),
+        sku=doc.get("sku"),
+        category=doc.get("category"),
+        quantity=int(doc.get("quantity", 0)),
+        unit_cost=float(doc.get("unit_cost", 0) or 0),
+        location=doc.get("location"),
+        notes=doc.get("notes"),
+        low_stock_threshold=int(doc.get("low_stock_threshold", 0)),
+    )
+
+
+@app.post("/api/inventory", response_model=dict)
+def create_inventory_item(payload: InventoryCreate):
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not configured")
+    data = payload.model_dump()
+    inserted_id = create_document("inventoryitem", data)
+    return {"id": inserted_id}
+
+
+@app.get("/api/inventory", response_model=List[InventoryItemResponse])
+def list_inventory_items(q: Optional[str] = None, category: Optional[str] = None):
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not configured")
+    filter_dict = {}
+    if category:
+        filter_dict["category"] = category
+    if q:
+        # Simple text search on name or sku
+        filter_dict["$or"] = [
+            {"name": {"$regex": q, "$options": "i"}},
+            {"sku": {"$regex": q, "$options": "i"}},
+        ]
+    docs = get_documents("inventoryitem", filter_dict)
+    return [serialize_item(d) for d in docs]
+
+
+@app.get("/api/inventory/low-stock", response_model=List[InventoryItemResponse])
+def low_stock_items():
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not configured")
+    filter_dict = {
+        "$expr": {"$lte": ["$quantity", {"$ifNull": ["$low_stock_threshold", 0]}]}
+    }
+    docs = get_documents("inventoryitem", filter_dict)
+    return [serialize_item(d) for d in docs]
 
 
 if __name__ == "__main__":

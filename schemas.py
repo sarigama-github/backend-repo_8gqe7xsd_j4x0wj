@@ -38,11 +38,17 @@ class Product(BaseModel):
     category: str = Field(..., description="Product category")
     in_stock: bool = Field(True, description="Whether product is in stock")
 
-# Add your own schemas here:
-# --------------------------------------------------
-
-# Note: The Flames database viewer will automatically:
-# 1. Read these schemas from GET /schema endpoint
-# 2. Use them for document validation when creating/editing
-# 3. Handle all database operations (CRUD) directly
-# 4. You don't need to create any database endpoints!
+# Inventory management schema
+class InventoryItem(BaseModel):
+    """
+    Inventory items collection schema
+    Collection name: "inventoryitem" (lowercase of class name)
+    """
+    name: str = Field(..., description="Item name")
+    sku: Optional[str] = Field(None, description="Stock keeping unit / identifier")
+    category: Optional[str] = Field(None, description="Category or type")
+    quantity: int = Field(0, ge=0, description="Available stock quantity")
+    unit_cost: Optional[float] = Field(0, ge=0, description="Cost per unit")
+    location: Optional[str] = Field(None, description="Shelf/bin/location notes")
+    notes: Optional[str] = Field(None, description="Extra notes")
+    low_stock_threshold: Optional[int] = Field(0, ge=0, description="When at or below this, item is considered low stock")
